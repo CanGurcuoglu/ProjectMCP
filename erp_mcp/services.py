@@ -17,6 +17,12 @@ def check_stock(conn, sku):
         (sku,),
     ).fetchone()
 
+def get_customer(conn, customer_id):
+    return conn.execute(
+        "SELECT id, name, email, city, created_at FROM customers WHERE id = %s",
+        (customer_id,),
+    ).fetchone()
+
 def get_order(conn, order_id):
     order = conn.execute(
         "SELECT id, customer_id, status, created_at FROM orders WHERE id = %s",
