@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 
 import psycopg
@@ -184,3 +185,14 @@ def _execute(conn, action, payload):
             raise ValidationError("Adjustment would make stock negative.") from exc
     else:
         raise ValidationError(f"Unknown action '{action}'.")
+
+    # --- Audit -------------------------------------------------------------------
+def _dumps(obj):
+    return json.dumps(obj, default=str)
+
+
+def audit(conn, actor, tool, args, outcome):
+    conn.execute(
+        "INSERT INTO audit_log (actor, tool, args, outcome) VALUES (%s, %s, %s, %s)",
+        (actor, tool, Jsonb(args, dumps=_dumps), outcome),
+    )

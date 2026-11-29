@@ -35,13 +35,17 @@ def main(argv=None) -> int:
             if args.cmd == "list":
                 print(json.dumps(services.list_pending(conn), indent=2, default=str))
                 return 0
-            result = services.decide(
-                conn, args.id, args.cmd == "approve", f"human:{args.by}", args.note
-            )
+            actor = f"human:{args.by}"
+            result = services.decide(conn, args.id, args.cmd == "approve", actor, args.note)
+            services.audit(conn, actor, f"decision:{args.cmd}", {"id": args.id, "note": args.note}, "ok")
             print(json.dumps(result, indent=2, default=str))
             return 0
     except services.ValidationError as exc:
         print(f"Error: {exc}")
+        with db.connect() as conn:
+            services.audit(
+                conn, f"human:{args.by}", f"decision:{args.cmd}", {"id": args.id}, "rejected"
+            )
         return 1
 
 

@@ -59,3 +59,12 @@ CREATE TABLE approvals (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   decided_at    TIMESTAMPTZ
 );
+
+CREATE TABLE audit_log (
+  id      BIGSERIAL PRIMARY KEY,
+  ts      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actor   TEXT NOT NULL,
+  tool    TEXT NOT NULL,
+  args    JSONB,
+  outcome TEXT NOT NULL
+);
