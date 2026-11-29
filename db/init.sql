@@ -46,3 +46,16 @@ INSERT INTO order_items (order_id, sku, quantity, unit_price) VALUES
   (2, 'ORING-NBR-20x3', 500, 0.35),
   (3, 'SEAL-NBR-60', 10, 2.60),
   (4, 'ORING-NBR-20x3', 200, 0.35);
+
+CREATE TABLE approvals (
+  id            SERIAL PRIMARY KEY,
+  action        TEXT NOT NULL,
+  payload       JSONB NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending','approved','rejected')),
+  requested_by  TEXT NOT NULL,
+  decided_by    TEXT,
+  decision_note TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at    TIMESTAMPTZ
+);

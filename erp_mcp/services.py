@@ -1,7 +1,12 @@
 from decimal import Decimal
 
+import psycopg
+from psycopg.types.json import Jsonb
+
 ORDER_STATUSES = ("pending", "shipped", "delivered", "cancelled")
+ACTIONS = ("cancel_order", "adjust_stock")
 MAX_LIMIT = 100
+MAX_STOCK_DELTA = 10_000
 
 
 class ValidationError(Exception):
@@ -83,3 +88,99 @@ def low_stock_report(conn, threshold=50):
         "SELECT sku, name, stock FROM products WHERE stock < %s ORDER BY stock LIMIT %s",
         (_clamp(threshold, 0, 1_000_000), MAX_LIMIT),
     ).fetchall()
+
+# --- Yazma tarafı: talep -> insan onayı -> uygulama ---------------------------
+def create_approval(conn, action, payload, requested_by):
+    """Talebi doğrular ve kuyruğa alır. Bu aşamada hiçbir veri değişmez."""
+    if action not in ACTIONS:
+        raise ValidationError(f"Unknown action '{action}'.")
+    if len((payload.get("reason") or "").strip()) < 5:
+        raise ValidationError("A reason of at least 5 characters is required.")
+
+    if action == "cancel_order":
+        order = conn.execute(
+            "SELECT id, status FROM orders WHERE id = %s", (payload.get("order_id"),)
+        ).fetchone()
+        if not order:
+            raise ValidationError("Order not found.")
+        if order["status"] != "pending":
+            raise ValidationError(
+                f"Only pending orders can be cancelled (current status: {order['status']})."
+            )
+    else:  # adjust_stock
+        delta = payload.get("delta")
+        if type(delta) is not int or delta == 0 or abs(delta) > MAX_STOCK_DELTA:
+            raise ValidationError(f"delta must be a non-zero integer, |delta| <= {MAX_STOCK_DELTA}.")
+        product = conn.execute(
+            "SELECT stock FROM products WHERE sku = %s", (payload.get("sku"),)
+        ).fetchone()
+        if not product:
+            raise ValidationError("Unknown SKU.")
+        if product["stock"] + delta < 0:
+            raise ValidationError("Adjustment would make stock negative.")
+
+    return conn.execute(
+        "INSERT INTO approvals (action, payload, requested_by) VALUES (%s, %s, %s) "
+        "RETURNING id, action, payload, status, requested_by, created_at",
+        (action, Jsonb(payload), requested_by),
+    ).fetchone()
+
+
+def get_approval(conn, approval_id):
+    return conn.execute("SELECT * FROM approvals WHERE id = %s", (approval_id,)).fetchone()
+
+
+def list_pending(conn):
+    return conn.execute(
+        "SELECT id, action, payload, requested_by, created_at "
+        "FROM approvals WHERE status = 'pending' ORDER BY id"
+    ).fetchall()
+
+
+def decide(conn, approval_id, approve, decided_by, note=None):
+    """Bekleyen talebi onaylar (ve uygular) ya da reddeder. Atomik ve tek kullanımlık."""
+    row = conn.execute(
+        "SELECT * FROM approvals WHERE id = %s FOR UPDATE", (approval_id,)
+    ).fetchone()
+    if not row:
+        raise ValidationError("Approval not found.")
+    if row["status"] != "pending":
+        raise ValidationError(f"Approval already {row['status']}.")
+    if row["requested_by"] == decided_by:
+        raise ValidationError("Requester cannot decide their own request.")
+
+    if approve:
+        _execute(conn, row["action"], row["payload"])
+    return conn.execute(
+        "UPDATE approvals SET status = %s, decided_by = %s, decision_note = %s, decided_at = now() "
+        "WHERE id = %s RETURNING id, action, status, decided_by",
+        ("approved" if approve else "rejected", decided_by, note, approval_id),
+    ).fetchone()
+
+
+def _execute(conn, action, payload):
+    if action == "cancel_order":
+        order_id = payload["order_id"]
+        order = conn.execute(
+            "SELECT status FROM orders WHERE id = %s FOR UPDATE", (order_id,)
+        ).fetchone()
+        if not order or order["status"] != "pending":
+            raise ValidationError("Order is no longer cancellable.")
+        # Bekleyen siparişler stok ayırır; iptal edilince stok geri verilir.
+        conn.execute(
+            "UPDATE products p SET stock = p.stock + s.qty FROM "
+            "(SELECT sku, SUM(quantity) AS qty FROM order_items WHERE order_id = %s GROUP BY sku) s "
+            "WHERE p.sku = s.sku",
+            (order_id,),
+        )
+        conn.execute("UPDATE orders SET status = 'cancelled' WHERE id = %s", (order_id,))
+    elif action == "adjust_stock":
+        try:
+            conn.execute(
+                "UPDATE products SET stock = stock + %s WHERE sku = %s",
+                (payload["delta"], payload["sku"]),
+            )
+        except psycopg.errors.CheckViolation as exc:
+            raise ValidationError("Adjustment would make stock negative.") from exc
+    else:
+        raise ValidationError(f"Unknown action '{action}'.")
