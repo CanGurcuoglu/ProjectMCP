@@ -88,3 +88,12 @@ INSERT INTO order_items (order_id, sku, quantity, unit_price) VALUES
   (6, 'ORING-NBR-20x3', 1000, 0.35),
   (7, 'SEAL-NBR-60',     50, 2.60),
   (8, 'GASKET-PTFE-50',  20, 4.80), (8, 'ORING-FKM-30x4', 100, 1.20);
+
+
+CREATE TABLE users (
+  id            SERIAL PRIMARY KEY,
+  username      TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL CHECK (role IN ('viewer','analyst','operator','manager')),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
