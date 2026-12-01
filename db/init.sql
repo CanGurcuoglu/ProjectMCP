@@ -14,13 +14,7 @@ CREATE TABLE products (
   stock      INT NOT NULL CHECK (stock >= 0)
 );
 
-INSERT INTO customers (name, email, city) VALUES
-  ('Ayşe Yılmaz', 'ayse@example.com', 'Izmir'),
-  ('Mehmet Demir', 'mehmet@example.com', 'Ankara');
 
-INSERT INTO products (sku, name, category, unit_price, stock) VALUES
-  ('ORING-NBR-20x3', 'O-Ring NBR 20x3', 'o-ring', 0.35, 5000),
-  ('SEAL-NBR-60', 'NBR Shaft Seal 60', 'seal', 2.60, 30);
 
   CREATE TABLE orders (
   id          SERIAL PRIMARY KEY,
@@ -36,16 +30,6 @@ CREATE TABLE order_items (
   quantity   INT NOT NULL CHECK (quantity > 0),
   unit_price NUMERIC(10,2) NOT NULL
 );
-
-INSERT INTO orders (customer_id, status) VALUES
-  (1, 'pending'), (1, 'shipped'), (2, 'pending'), (2, 'delivered');
-
-INSERT INTO order_items (order_id, sku, quantity, unit_price) VALUES
-  (1, 'ORING-NBR-20x3', 100, 0.35),
-  (1, 'SEAL-NBR-60', 5, 2.60),
-  (2, 'ORING-NBR-20x3', 500, 0.35),
-  (3, 'SEAL-NBR-60', 10, 2.60),
-  (4, 'ORING-NBR-20x3', 200, 0.35);
 
 CREATE TABLE approvals (
   id            SERIAL PRIMARY KEY,
@@ -68,3 +52,39 @@ CREATE TABLE audit_log (
   args    JSONB,
   outcome TEXT NOT NULL
 );
+
+-- Test verisi: her sıfırlamada aynı başlar
+INSERT INTO customers (name, email, city) VALUES
+  ('Ayşe Yılmaz',  'ayse@example.com',   'Izmir'),
+  ('Mehmet Demir', 'mehmet@example.com', 'Ankara'),
+  ('Zeynep Kaya',  'zeynep@example.com', 'Istanbul'),
+  ('Ali Çelik',    'ali@example.com',    'Bursa'),
+  ('Elif Şahin',   'elif@example.com',   'Izmir');
+
+INSERT INTO products (sku, name, category, unit_price, stock) VALUES
+  ('ORING-NBR-20x3', 'O-Ring NBR 20x3',      'o-ring',  0.35, 5000),
+  ('ORING-FKM-30x4', 'O-Ring FKM 30x4',      'o-ring',  1.20, 1800),
+  ('SEAL-NBR-60',    'NBR Shaft Seal 60',    'seal',    2.60,   30),
+  ('GASKET-PTFE-50', 'PTFE Gasket DN50',     'gasket',  4.80,  320),
+  ('GASKET-GRF-80',  'Graphite Gasket DN80', 'gasket',  7.90,   45),
+  ('BACKUP-PTFE-30', 'PTFE Back-up Ring 30', 'ring',    0.95,   12);
+
+INSERT INTO orders (customer_id, status, created_at) VALUES
+  (1, 'pending',   now() - interval '2 days'),
+  (1, 'shipped',   now() - interval '10 days'),
+  (2, 'pending',   now() - interval '3 days'),
+  (2, 'delivered', now() - interval '20 days'),
+  (3, 'pending',   now() - interval '1 day'),
+  (4, 'delivered', now() - interval '45 days'),
+  (5, 'cancelled', now() - interval '5 days'),
+  (3, 'shipped',   now() - interval '15 days');
+
+INSERT INTO order_items (order_id, sku, quantity, unit_price) VALUES
+  (1, 'ORING-NBR-20x3', 100, 0.35), (1, 'SEAL-NBR-60',    5, 2.60),
+  (2, 'ORING-NBR-20x3', 500, 0.35),
+  (3, 'SEAL-NBR-60',     10, 2.60), (3, 'GASKET-GRF-80',  2, 7.90),
+  (4, 'ORING-FKM-30x4', 200, 1.20),
+  (5, 'BACKUP-PTFE-30',   4, 0.95), (5, 'GASKET-PTFE-50', 10, 4.80),
+  (6, 'ORING-NBR-20x3', 1000, 0.35),
+  (7, 'SEAL-NBR-60',     50, 2.60),
+  (8, 'GASKET-PTFE-50',  20, 4.80), (8, 'ORING-FKM-30x4', 100, 1.20);

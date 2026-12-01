@@ -1,0 +1,5 @@
+-r requirements.txt
+langchain>=1.0
+langgraph>=1.0
+langchain-mcp-adapters>=0.2
+langchain-ollama>=1.0
