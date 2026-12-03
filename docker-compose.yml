@@ -9,3 +9,38 @@ services:
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     ports:
       - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp -d erp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mcp:
+    build: .
+    profiles: ["app"]
+    command: ["python", "-m", "erp_mcp.server"]
+    environment:
+      DATABASE_URL: postgresql://erp:erp@db:5432/erp
+      JWT_SECRET: ${JWT_SECRET:-}
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    profiles: ["app"]
+    command: ["python", "-m", "erp_mcp.api"]
+    environment:
+      DATABASE_URL: postgresql://erp:erp@db:5432/erp
+      JWT_SECRET: ${JWT_SECRET:-}
+      API_HOST: 0.0.0.0
+      API_PORT: 8001
+    ports:
+      - "8001:8001"
+    depends_on:
+      db:
+        condition: service_healthy
