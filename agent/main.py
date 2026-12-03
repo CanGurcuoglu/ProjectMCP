@@ -41,11 +41,17 @@ def _tools_used(messages) -> list[str]:
 
 
 async def main() -> None:
+    token = os.environ.get("MCP_TOKEN")
+    if not token:
+        raise SystemExit(
+            "MCP_TOKEN is not set. Create one: python -m erp_mcp.users token <username>"
+        )
     client = MultiServerMCPClient(
         {
             "erp": {
                 "url": os.environ.get("MCP_URL", "http://localhost:8000/mcp"),
                 "transport": "streamable_http",
+                "headers": {"Authorization": f"Bearer {token}"},
             }
         }
     )

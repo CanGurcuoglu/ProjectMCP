@@ -2,6 +2,7 @@
 
     python -m erp_mcp.users create alice --role manager
     python -m erp_mcp.users list
+    python -m erp_mcp.users token alice --minutes 60  # DEV ONLY
 """
 import argparse
 import getpass
@@ -55,6 +56,9 @@ def main(argv=None) -> int:
     create.add_argument("username")
     create.add_argument("--role", required=True, choices=ROLES)
     sub.add_parser("list")
+    token = sub.add_parser("token", help="DEV ONLY: mint an MCP token for an existing user")
+    token.add_argument("username")
+    token.add_argument("--minutes", type=int, default=60)
     args = parser.parse_args(argv)
 
     try:
@@ -62,6 +66,19 @@ def main(argv=None) -> int:
             if args.cmd == "list":
                 for u in conn.execute("SELECT id, username, role FROM users ORDER BY id"):
                     print(f"{u['id']:>3}  {u['username']:<20} {u['role']}")
+                return 0
+            if args.cmd == "token":
+                row = conn.execute(
+                    "SELECT id, role FROM users WHERE username = %s",
+                    (args.username.strip().lower(),),
+                ).fetchone()
+                if not row:
+                    print("Error: no such user.")
+                    return 1
+                tok = auth.create_token(
+                    row["id"], row["role"], auth.AUDIENCE_MCP, args.minutes * 60
+                )
+                print(tok)
                 return 0
             password = getpass.getpass("Password: ")
             if password != getpass.getpass("Repeat: "):
