@@ -3,11 +3,13 @@
     python -m erp_mcp.api
 """
 import os
+from pathlib import Path
 from typing import Annotated
 
 import jwt
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
@@ -16,6 +18,7 @@ from .util import jsonable
 
 app = FastAPI(title="ERP MCP API")
 _bearer = HTTPBearer(auto_error=False)
+_INDEX_HTML = Path(__file__).parent / "static" / "index.html"
 
 
 class LoginRequest(BaseModel):
@@ -56,6 +59,11 @@ def _require_approver(user: Annotated[dict, Depends(_current_user)]) -> dict:
     except policy.PermissionDenied as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return user
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(_INDEX_HTML)
 
 
 @app.post("/auth/login")

@@ -40,6 +40,14 @@ def _login(client: TestClient, username: str, password: str) -> str:
     return res.json()["access_token"]
 
 
+# --- Web UI ----------------------------------------------------------------
+def test_web_ui_is_served_at_root(client):
+    res = client.get("/")
+    assert res.status_code == 200
+    assert "text/html" in res.headers["content-type"]
+    assert "ERP MCP" in res.text
+
+
 # --- Kimlik doğrulama ve token ayrımı --------------------------------------
 def test_login_success_and_invalid_credentials(client, make_user):
     make_user("api_alice", "s3cretpass", "manager")
