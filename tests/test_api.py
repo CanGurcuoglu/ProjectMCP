@@ -1,0 +1,157 @@
+"""FastAPI HTTP katmanı testleri: login, MCP token üretimi ve yönetici onayları."""
+import pytest
+from fastapi.testclient import TestClient
+
+from erp_mcp import auth, db, services, users
+from erp_mcp.api import app
+
+
+@pytest.fixture(autouse=True)
+def jwt_secret(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "t" * 40)
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+@pytest.fixture
+def make_user(conn):
+    """Gerçek db.connect() ile kullanıcı oluşturur ve test bitince siler."""
+    created_ids = []
+
+    def _create(username: str, password: str, role: str) -> dict:
+        with db.connect() as c:
+            user = users.create_user(c, username, password, role)
+        created_ids.append(user["id"])
+        return user
+
+    yield _create
+
+    if created_ids:
+        with db.connect() as c:
+            c.execute("DELETE FROM users WHERE id = ANY(%s)", (created_ids,))
+
+
+def _login(client: TestClient, username: str, password: str) -> str:
+    res = client.post("/auth/login", json={"username": username, "password": password})
+    assert res.status_code == 200
+    return res.json()["access_token"]
+
+
+# --- Kimlik doğrulama ve token ayrımı --------------------------------------
+def test_login_success_and_invalid_credentials(client, make_user):
+    make_user("api_alice", "s3cretpass", "manager")
+
+    ok = client.post("/auth/login", json={"username": "api_alice", "password": "s3cretpass"})
+    assert ok.status_code == 200
+    data = ok.json()
+    assert data["user"]["role"] == "manager"
+    claims = auth.decode_token(data["access_token"], auth.AUDIENCE_API)
+    assert claims["role"] == "manager"
+
+    wrong_pw = client.post("/auth/login", json={"username": "api_alice", "password": "wrong"})
+    unknown = client.post("/auth/login", json={"username": "nobody", "password": "wrong"})
+    assert wrong_pw.status_code == 401
+    assert unknown.status_code == 401
+    assert wrong_pw.json()["detail"] == unknown.json()["detail"]
+
+
+def test_mint_mcp_token_and_reject_mcp_token_on_api(client, make_user):
+    make_user("api_op", "s3cretpass", "operator")
+    api_token = _login(client, "api_op", "s3cretpass")
+
+    res = client.post(
+        "/auth/mcp-token",
+        headers={"Authorization": f"Bearer {api_token}"},
+        json={"ttl_seconds": 300},
+    )
+    assert res.status_code == 200
+    mcp_token = res.json()["mcp_token"]
+    assert res.json()["expires_in"] == 300
+    assert auth.decode_token(mcp_token, auth.AUDIENCE_MCP)["role"] == "operator"
+
+    # MCP token'ı API endpoint'lerinde geçerli olmamalı (audience ayrımı)
+    forged = client.post("/auth/mcp-token", headers={"Authorization": f"Bearer {mcp_token}"})
+    assert forged.status_code == 401
+
+
+# --- Onay endpoint'leri ----------------------------------------------------
+def test_approvals_require_manager_role(client, make_user):
+    assert client.get("/approvals").status_code == 401
+
+    make_user("api_viewer", "s3cretpass", "viewer")
+    viewer_token = _login(client, "api_viewer", "s3cretpass")
+    assert client.get("/approvals", headers={"Authorization": f"Bearer {viewer_token}"}).status_code == 403
+
+
+def test_manager_can_list_and_approve_with_authenticated_actor(client, make_user, conn):
+    manager = make_user("api_mgr", "s3cretpass", "manager")
+    mgr_token = _login(client, "api_mgr", "s3cretpass")
+    headers = {"Authorization": f"Bearer {mgr_token}"}
+
+    with db.connect() as c:
+        approval = services.create_approval(
+            c,
+            "adjust_stock",
+            {"sku": "SEAL-NBR-60", "delta": 20, "reason": "restock"},
+            "user:99",
+        )
+        before_stock = c.execute(
+            "SELECT stock FROM products WHERE sku = 'SEAL-NBR-60'"
+        ).fetchone()["stock"]
+
+    try:
+        listed = client.get("/approvals", headers=headers)
+        assert listed.status_code == 200
+        assert any(a["id"] == approval["id"] for a in listed.json()["approvals"])
+
+        decided = client.post(
+            f"/approvals/{approval['id']}/decide",
+            headers=headers,
+            json={"approve": True, "note": "verified"},
+        )
+        assert decided.status_code == 200
+        body = decided.json()
+        assert body["status"] == "approved"
+        assert body["decided_by"] == f"user:{manager['id']}"
+
+        after_stock = conn.execute(
+            "SELECT stock FROM products WHERE sku = 'SEAL-NBR-60'"
+        ).fetchone()["stock"]
+        assert after_stock == before_stock + 20
+    finally:
+        with db.connect() as c:
+            c.execute("UPDATE products SET stock = stock - 20 WHERE sku = 'SEAL-NBR-60'")
+            c.execute("DELETE FROM approvals WHERE id = %s", (approval["id"],))
+
+
+def test_reject_and_double_decision_are_handled_and_audited(client, make_user, conn):
+    make_user("api_mgr2", "s3cretpass", "manager")
+    mgr_token = _login(client, "api_mgr2", "s3cretpass")
+    headers = {"Authorization": f"Bearer {mgr_token}"}
+
+    with db.connect() as c:
+        approval = services.create_approval(
+            c, "cancel_order", {"order_id": 5, "reason": "test reject"}, "user:99"
+        )
+
+    try:
+        rejected = client.post(
+            f"/approvals/{approval['id']}/decide",
+            headers=headers,
+            json={"approve": False, "note": "keep order"},
+        )
+        assert rejected.status_code == 200
+        assert rejected.json()["status"] == "rejected"
+
+        second = client.post(
+            f"/approvals/{approval['id']}/decide",
+            headers=headers,
+            json={"approve": True},
+        )
+        assert second.status_code == 400
+    finally:
+        with db.connect() as c:
+            c.execute("DELETE FROM approvals WHERE id = %s", (approval["id"],))

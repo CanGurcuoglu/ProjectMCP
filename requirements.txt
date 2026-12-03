@@ -2,3 +2,4 @@ mcp>=1.9,<2
 psycopg[binary]>=3.2,<4
 argon2-cffi>=23.1
 PyJWT>=2.8
+fastapi>=0.115
