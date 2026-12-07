@@ -177,33 +177,42 @@ export default function App() {
 
   if (!session) {
     return (
-      <div className="layout">
-        <header className="header">
-          <div>
-            <h1>ERP MCP — Operations &amp; AI Console</h1>
+      <div className="auth-page">
+        <section className="auth-card">
+          <div className="auth-header">
+            <h1>ERP MCP Console</h1>
             <div className="muted">RBAC · Human-in-the-Loop Approvals · Audit Trail</div>
           </div>
-        </header>
-        <section className="card" style={{ maxWidth: 460 }}>
-          <h2>Sign in</h2>
-          <form onSubmit={handleLogin} className="row">
-            <input
-              type="text"
-              placeholder="Username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              required
-            />
-            <input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-            <button type="submit">Sign in</button>
+          <form onSubmit={handleLogin} className="auth-form">
+            <div className="field">
+              <label htmlFor="login-username">Username</label>
+              <input
+                id="login-username"
+                type="text"
+                placeholder="e.g. op1 or alice"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="login-password">Password</label>
+              <input
+                id="login-password"
+                type="password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </div>
+            <button type="submit" className="auth-submit">
+              Sign in
+            </button>
           </form>
-          {loginError && <div className="error">{loginError}</div>}
+          {loginError && <div className="error" style={{ textAlign: "center" }}>{loginError}</div>}
         </section>
       </div>
     );
