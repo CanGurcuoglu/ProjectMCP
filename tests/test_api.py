@@ -163,3 +163,47 @@ def test_reject_and_double_decision_are_handled_and_audited(client, make_user, c
     finally:
         with db.connect() as c:
             c.execute("DELETE FROM approvals WHERE id = %s", (approval["id"],))
+
+
+# --- Dashboard ve Chat endpoint'leri ---------------------------------------
+def test_dashboard_endpoints_respect_rbac_and_masking(client, make_user):
+    make_user("dash_viewer", "s3cretpass", "viewer")
+    make_user("dash_mgr", "s3cretpass", "manager")
+
+    viewer_hdr = {"Authorization": f"Bearer {_login(client, 'dash_viewer', 's3cretpass')}"}
+    mgr_hdr = {"Authorization": f"Bearer {_login(client, 'dash_mgr', 's3cretpass')}"}
+
+    assert client.get("/orders?status=pending", headers=viewer_hdr).status_code == 200
+    assert client.get("/orders/1", headers=viewer_hdr).status_code == 200
+    assert client.get("/products", headers=viewer_hdr).status_code == 200
+
+    # viewer e-postaları maskeli görür, reports ve audit-log'a erişemez
+    cust_v = client.get("/customers", headers=viewer_hdr).json()["customers"]
+    assert cust_v[0]["email"].startswith(cust_v[0]["email"][0] + "***@")
+    assert client.get("/reports/summary", headers=viewer_hdr).status_code == 403
+    assert client.get("/audit-log", headers=viewer_hdr).status_code == 403
+
+    # manager açık e-postayı, raporları ve audit log'u görür
+    cust_m = client.get("/customers", headers=mgr_hdr).json()["customers"]
+    assert "***" not in cust_m[0]["email"]
+    rep = client.get("/reports/summary", headers=mgr_hdr)
+    assert rep.status_code == 200 and "top_selling" in rep.json()
+    assert client.get("/audit-log", headers=mgr_hdr).status_code == 200
+
+
+def test_chat_endpoint_requires_auth_and_returns_tool_trace(client, make_user, monkeypatch):
+    assert client.post("/chat", json={"message": "hi"}).status_code == 401
+
+    make_user("chat_op", "s3cretpass", "operator")
+    op_hdr = {"Authorization": f"Bearer {_login(client, 'chat_op', 's3cretpass')}"}
+
+    async def fake_run(message, mcp_token, thread_id):
+        assert message == "hello"
+        assert mcp_token
+        return "Here are the low stock items.", ["low_stock_report"]
+
+    monkeypatch.setattr("erp_mcp.api._run_agent_chat", fake_run)
+    res = client.post("/chat", headers=op_hdr, json={"message": "hello"})
+    assert res.status_code == 200
+    assert res.json()["reply"] == "Here are the low stock items."
+    assert res.json()["tools"] == ["low_stock_report"]

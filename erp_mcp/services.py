@@ -90,6 +90,28 @@ def low_stock_report(conn, threshold=50):
         (_clamp(threshold, 0, 1_000_000), MAX_LIMIT),
     ).fetchall()
 
+
+def list_products(conn, limit=100):
+    return conn.execute(
+        "SELECT sku, name, stock, unit_price FROM products ORDER BY sku LIMIT %s",
+        (_clamp(limit, 1, MAX_LIMIT),),
+    ).fetchall()
+
+
+def list_customers(conn, limit=100):
+    return conn.execute(
+        "SELECT id, name, email, city, created_at FROM customers ORDER BY id LIMIT %s",
+        (_clamp(limit, 1, MAX_LIMIT),),
+    ).fetchall()
+
+
+def list_audit_log(conn, limit=50):
+    return conn.execute(
+        "SELECT id, actor, tool, args, outcome, ts AS created_at "
+        "FROM audit_log ORDER BY id DESC LIMIT %s",
+        (_clamp(limit, 1, MAX_LIMIT),),
+    ).fetchall()
+
 # --- Yazma tarafı: talep -> insan onayı -> uygulama ---------------------------
 def create_approval(conn, action, payload, requested_by):
     """Talebi doğrular ve kuyruğa alır. Bu aşamada hiçbir veri değişmez."""
