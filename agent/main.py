@@ -47,6 +47,8 @@ def build_chat_model():
     if model_name.startswith("ollama:"):
         kwargs["num_ctx"] = int(os.environ.get("AGENT_NUM_CTX", "8192"))
         kwargs["reasoning"] = False
+        if base_url := os.environ.get("OLLAMA_BASE_URL"):
+            kwargs["base_url"] = base_url
     return init_chat_model(model_name, **kwargs)
 
 
