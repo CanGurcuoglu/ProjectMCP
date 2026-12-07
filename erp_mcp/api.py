@@ -93,12 +93,11 @@ def _mask_email(email: str) -> str:
 
 async def _run_agent_chat(message: str, mcp_token: str, thread_id: str) -> tuple[str, list[str]]:
     try:
-        from langchain.chat_models import init_chat_model
         from langchain_mcp_adapters.client import MultiServerMCPClient
         from langgraph.checkpoint.memory import MemorySaver
         from langgraph.prebuilt import create_react_agent
 
-        from agent.main import SYSTEM_PROMPT, _text, _tools_used
+        from agent.main import SYSTEM_PROMPT, _text, _tools_used, build_chat_model
     except ImportError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -116,12 +115,7 @@ async def _run_agent_chat(message: str, mcp_token: str, thread_id: str) -> tuple
         }
     )
     tools = await client.get_tools()
-    model = init_chat_model(
-        os.environ.get("AGENT_MODEL", "ollama:qwen3:8b"),
-        temperature=0,
-        num_ctx=int(os.environ.get("AGENT_NUM_CTX", "8192")),
-        reasoning=False,
-    )
+    model = build_chat_model()
     if not hasattr(app.state, "chat_memory"):
         app.state.chat_memory = MemorySaver()
     agent = create_react_agent(model, tools, prompt=SYSTEM_PROMPT, checkpointer=app.state.chat_memory)

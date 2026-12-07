@@ -39,8 +39,28 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       API_HOST: 0.0.0.0
       API_PORT: 8001
+      MCP_URL: http://mcp:8000/mcp
+      AGENT_MODEL: ${AGENT_MODEL:-ollama:qwen3:8b}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8001:8001"
     depends_on:
       db:
         condition: service_healthy
+      mcp:
+        condition: service_started
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  ollama_data:

@@ -40,6 +40,16 @@ def _tools_used(messages) -> list[str]:
     return list(reversed(used))
 
 
+def build_chat_model():
+    """Creates a chat model for local Ollama (default) or any OpenAI-compatible provider."""
+    model_name = os.environ.get("AGENT_MODEL", "ollama:qwen3:8b")
+    kwargs = {"temperature": 0}
+    if model_name.startswith("ollama:"):
+        kwargs["num_ctx"] = int(os.environ.get("AGENT_NUM_CTX", "8192"))
+        kwargs["reasoning"] = False
+    return init_chat_model(model_name, **kwargs)
+
+
 async def main() -> None:
     token = os.environ.get("MCP_TOKEN")
     if not token:
@@ -56,13 +66,7 @@ async def main() -> None:
         }
     )
     tools = await client.get_tools()
-    # temperature=0: tool çağrılarında rastgeleliği azaltır, küçük modellerde önemli.
-    model = init_chat_model(
-    os.environ.get("AGENT_MODEL", "ollama:qwen3:8b"),
-    temperature=0,
-    num_ctx=int(os.environ.get("AGENT_NUM_CTX", "8192")),
-    reasoning=False,
-)
+    model = build_chat_model()
     agent = create_react_agent(
         model,
         tools,
