@@ -207,3 +207,23 @@ def test_chat_endpoint_requires_auth_and_returns_tool_trace(client, make_user, m
     assert res.status_code == 200
     assert res.json()["reply"] == "Here are the low stock items."
     assert res.json()["tools"] == ["low_stock_report"]
+
+
+def test_chat_thread_cannot_be_hijacked_by_another_user(client, make_user, monkeypatch):
+    make_user("chat_a", "s3cretpass", "operator")
+    make_user("chat_b", "s3cretpass", "operator")
+    hdr_a = {"Authorization": f"Bearer {_login(client, 'chat_a', 's3cretpass')}"}
+    hdr_b = {"Authorization": f"Bearer {_login(client, 'chat_b', 's3cretpass')}"}
+
+    async def fake_run(message, mcp_token, thread_id):
+        return "ok", []
+
+    monkeypatch.setattr("erp_mcp.api._run_agent_chat", fake_run)
+
+    a_thread = client.post("/chat", headers=hdr_a, json={"message": "hi"}).json()["thread_id"]
+    own = client.post("/chat", headers=hdr_a, json={"message": "again", "thread_id": a_thread})
+    assert own.status_code == 200
+    stolen = client.post("/chat", headers=hdr_b, json={"message": "peek", "thread_id": a_thread})
+    assert stolen.status_code == 403
+    forged = client.post("/chat", headers=hdr_b, json={"message": "x", "thread_id": "cli"})
+    assert forged.status_code == 403

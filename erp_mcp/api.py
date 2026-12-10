@@ -265,7 +265,12 @@ async def chat_with_agent(
     message = body.message.strip()
     if not message:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message is required.")
-    thread_id = body.thread_id or f"user:{user['user_id']}:{uuid.uuid4().hex[:8]}"
+    prefix = f"user:{user['user_id']}:"
+    thread_id = body.thread_id or f"{prefix}{uuid.uuid4().hex}"
+    if not thread_id.startswith(prefix) or len(thread_id) > 100:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="This conversation does not belong to you."
+        )
     mcp_token = auth.create_token(user["user_id"], user["role"], auth.AUDIENCE_MCP, ttl_seconds=300)
     try:
         reply, used_tools = await _run_agent_chat(message, mcp_token, thread_id)

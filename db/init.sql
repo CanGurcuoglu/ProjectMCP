@@ -36,13 +36,23 @@ CREATE TABLE approvals (
   action        TEXT NOT NULL,
   payload       JSONB NOT NULL,
   status        TEXT NOT NULL DEFAULT 'pending'
-                CHECK (status IN ('pending','approved','rejected')),
+                CHECK (status IN ('pending','approved','rejected','expired')),
   requested_by  TEXT NOT NULL,
   decided_by    TEXT,
   decision_note TEXT,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at    TIMESTAMPTZ NOT NULL DEFAULT now() + interval '24 hours',
   decided_at    TIMESTAMPTZ
 );
+
+-- Aynı hedef için aynı anda yalnızca bir bekleyen talep olabilir (yarış durumuna karşı DB seviyesinde garanti)
+CREATE UNIQUE INDEX approvals_one_pending_cancel
+  ON approvals ((payload->>'order_id'))
+  WHERE status = 'pending' AND action = 'cancel_order';
+
+CREATE UNIQUE INDEX approvals_one_pending_adjust
+  ON approvals ((payload->>'sku'), (payload->>'delta'))
+  WHERE status = 'pending' AND action = 'adjust_stock';
 
 CREATE TABLE audit_log (
   id      BIGSERIAL PRIMARY KEY,

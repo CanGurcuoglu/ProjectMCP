@@ -121,3 +121,30 @@ def test_ctx_is_not_exposed_in_the_tool_schema():
     tools = {t.name: t for t in asyncio.run(srv.mcp.list_tools())}
     props = tools["request_order_cancellation"].inputSchema["properties"]
     assert "ctx" not in props and {"order_id", "reason"} <= set(props)
+
+
+# --- Talep durumu: sahiplik -------------------------------------------------
+@pytest.fixture
+def own_request():
+    """user:42 adına gerçek (commit edilen) bir talep açar, test sonunda siler."""
+    result = srv.request_order_cancellation(
+        order_id=3, reason="customer asked", ctx=as_user("operator", 42)
+    )
+    yield result["approval_id"]
+    with db.connect() as cleanup:
+        cleanup.execute("DELETE FROM approvals WHERE id = %s", (result["approval_id"],))
+
+
+def test_requester_can_see_own_approval_status(own_request, conn):
+    res = srv.get_approval_status(approval_id=own_request, ctx=as_user("operator", 42))
+    assert res["status"] == "pending"
+
+
+def test_other_operator_cannot_see_someone_elses_approval(own_request, conn):
+    res = srv.get_approval_status(approval_id=own_request, ctx=as_user("operator", 43))
+    assert res["error"] == "not_found"
+
+
+def test_manager_can_see_any_approval_status(own_request, conn):
+    res = srv.get_approval_status(approval_id=own_request, ctx=as_user("manager", 99))
+    assert res["status"] == "pending"

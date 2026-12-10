@@ -136,3 +136,92 @@ def test_stock_adjustment_roundtrip(conn):
     )
     services.decide(conn, approval["id"], True, HUMAN)
     assert _stock(conn)["SEAL-NBR-60"] == before + 20
+
+
+# --- Mükerrer bekleyen talep ----------------------------------------------
+def test_duplicate_pending_cancellation_is_rejected(conn):
+    _cancel_request(conn, 1)
+    with pytest.raises(services.ValidationError, match="already pending"):
+        _cancel_request(conn, 1)
+
+
+def test_duplicate_check_does_not_break_the_transaction(conn):
+    _cancel_request(conn, 1)
+    with pytest.raises(services.ValidationError):
+        _cancel_request(conn, 1)
+    # çakışmadan sonra aynı bağlantı hâlâ kullanılabilir olmalı
+    assert services.create_approval(
+        conn, "cancel_order", {"order_id": 3, "reason": "customer asked"}, AGENT
+    )["status"] == "pending"
+
+
+def test_new_request_allowed_after_previous_one_is_decided(conn):
+    first = _cancel_request(conn, 1)
+    services.decide(conn, first["id"], False, HUMAN)  # reddedildi -> artık bekleyen yok
+    assert _cancel_request(conn, 1)["status"] == "pending"
+
+
+def test_duplicate_pending_stock_adjustment_is_rejected(conn):
+    payload = {"sku": "SEAL-NBR-60", "delta": 10, "reason": "recount"}
+    services.create_approval(conn, "adjust_stock", payload, AGENT)
+    with pytest.raises(services.ValidationError, match="already pending"):
+        services.create_approval(conn, "adjust_stock", payload, AGENT)
+
+
+def test_different_stock_delta_for_same_sku_is_allowed(conn):
+    services.create_approval(
+        conn, "adjust_stock", {"sku": "SEAL-NBR-60", "delta": 10, "reason": "recount"}, AGENT
+    )
+    other = services.create_approval(
+        conn, "adjust_stock", {"sku": "SEAL-NBR-60", "delta": 5, "reason": "recount"}, AGENT
+    )
+    assert other["status"] == "pending"
+
+
+# --- Onay TTL'i -----------------------------------------------------------
+def _expire(conn, approval_id):
+    conn.execute(
+        "UPDATE approvals SET expires_at = now() - interval '1 minute' WHERE id = %s",
+        (approval_id,),
+    )
+
+
+def test_new_request_gets_an_expiry_in_the_future(conn):
+    req = _cancel_request(conn, 1)
+    row = conn.execute(
+        "SELECT expires_at > now() AS future FROM approvals WHERE id = %s", (req["id"],)
+    ).fetchone()
+    assert row["future"] is True
+
+
+def test_expired_request_cannot_be_approved(conn):
+    req = _cancel_request(conn, 1)
+    _expire(conn, req["id"])
+    with pytest.raises(services.ValidationError, match="expired"):
+        services.decide(conn, req["id"], True, HUMAN)
+    assert _status(conn, 1) == "pending"
+
+
+def test_expired_request_cannot_be_rejected_either(conn):
+    req = _cancel_request(conn, 1)
+    _expire(conn, req["id"])
+    with pytest.raises(services.ValidationError, match="expired"):
+        services.decide(conn, req["id"], False, HUMAN)
+
+
+def test_expired_request_is_not_listed_as_pending(conn):
+    req = _cancel_request(conn, 1)
+    _expire(conn, req["id"])
+    assert req["id"] not in [r["id"] for r in services.list_pending(conn)]
+
+
+def test_status_lookup_reports_expired(conn):
+    req = _cancel_request(conn, 1)
+    _expire(conn, req["id"])
+    assert services.get_approval(conn, req["id"])["status"] == "expired"
+
+
+def test_new_request_allowed_after_previous_one_expired(conn):
+    old = _cancel_request(conn, 1)
+    _expire(conn, old["id"])
+    assert _cancel_request(conn, 1)["status"] == "pending"

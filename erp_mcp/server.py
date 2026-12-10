@@ -119,6 +119,9 @@ def get_approval_status(approval_id: int, ctx: Context) -> dict:
         approval = services.get_approval(conn, approval_id)
     if not approval:
         return NOT_FOUND
+    who = identity.current()
+    if approval["requested_by"] != who.actor and not policy.is_allowed(who.role, "actions:approve"):
+        return NOT_FOUND
     return {k: approval[k] for k in ("id", "action", "status", "decided_by", "decision_note")}
 
 

@@ -1,4 +1,5 @@
 import json
+import os
 from decimal import Decimal
 
 import psycopg
@@ -8,6 +9,7 @@ ORDER_STATUSES = ("pending", "shipped", "delivered", "cancelled")
 ACTIONS = ("cancel_order", "adjust_stock")
 MAX_LIMIT = 100
 MAX_STOCK_DELTA = 10_000
+APPROVAL_TTL_HOURS = int(os.environ.get("APPROVAL_TTL_HOURS", "24"))
 
 
 class ValidationError(Exception):
@@ -113,8 +115,21 @@ def list_audit_log(conn, limit=50):
     ).fetchall()
 
 # --- Yazma tarafı: talep -> insan onayı -> uygulama ---------------------------
+def expire_stale(conn):
+    """Süresi dolan bekleyen talepleri 'expired' yapar.
+
+    Bu aynı zamanda mükerrer-talep kilidini de açar: unique index sadece 'pending'
+    satırları kapsar, süresi dolan talep yüzünden o hedef sonsuza dek kilitli kalmaz.
+    """
+    conn.execute(
+        "UPDATE approvals SET status = 'expired' "
+        "WHERE status = 'pending' AND expires_at <= now()"
+    )
+
+
 def create_approval(conn, action, payload, requested_by):
     """Talebi doğrular ve kuyruğa alır. Bu aşamada hiçbir veri değişmez."""
+    expire_stale(conn)
     if action not in ACTIONS:
         raise ValidationError(f"Unknown action '{action}'.")
     if len((payload.get("reason") or "").strip()) < 5:
@@ -142,20 +157,29 @@ def create_approval(conn, action, payload, requested_by):
         if product["stock"] + delta < 0:
             raise ValidationError("Adjustment would make stock negative.")
 
-    return conn.execute(
-        "INSERT INTO approvals (action, payload, requested_by) VALUES (%s, %s, %s) "
-        "RETURNING id, action, payload, status, requested_by, created_at",
-        (action, Jsonb(payload), requested_by),
-    ).fetchone()
+    try:
+        with conn.transaction():  # savepoint: çakışma olursa dış transaction bozulmaz
+            return conn.execute(
+                "INSERT INTO approvals (action, payload, requested_by, expires_at) "
+                "VALUES (%s, %s, %s, now() + make_interval(hours => %s)) "
+                "RETURNING id, action, payload, status, requested_by, created_at, expires_at",
+                (action, Jsonb(payload), requested_by, APPROVAL_TTL_HOURS),
+            ).fetchone()
+    except psycopg.errors.UniqueViolation as exc:
+        raise ValidationError(
+            "An identical request is already pending approval for this target."
+        ) from exc
 
 
 def get_approval(conn, approval_id):
+    expire_stale(conn)
     return conn.execute("SELECT * FROM approvals WHERE id = %s", (approval_id,)).fetchone()
 
 
 def list_pending(conn):
+    expire_stale(conn)
     return conn.execute(
-        "SELECT id, action, payload, requested_by, created_at "
+        "SELECT id, action, payload, requested_by, created_at, expires_at "
         "FROM approvals WHERE status = 'pending' ORDER BY id"
     ).fetchall()
 
@@ -163,12 +187,15 @@ def list_pending(conn):
 def decide(conn, approval_id, approve, decided_by, note=None):
     """Bekleyen talebi onaylar (ve uygular) ya da reddeder. Atomik ve tek kullanımlık."""
     row = conn.execute(
-        "SELECT * FROM approvals WHERE id = %s FOR UPDATE", (approval_id,)
+        "SELECT *, expires_at <= now() AS is_expired FROM approvals WHERE id = %s FOR UPDATE",
+        (approval_id,),
     ).fetchone()
     if not row:
         raise ValidationError("Approval not found.")
     if row["status"] != "pending":
         raise ValidationError(f"Approval already {row['status']}.")
+    if row["is_expired"]:
+        raise ValidationError("This approval request has expired; ask the requester to submit a new one.")
     if row["requested_by"] == decided_by:
         raise ValidationError("Requester cannot decide their own request.")
 
