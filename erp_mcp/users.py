@@ -35,6 +35,12 @@ def create_user(conn, username: str, password: str, role: str) -> dict:
         raise ValidationError("Username already exists.") from exc
 
 
+def current_role(conn, user_id: int) -> str | None:
+    """Kullanıcının veritabanındaki GÜNCEL rolü; kullanıcı yoksa None."""
+    row = conn.execute("SELECT role FROM users WHERE id = %s", (user_id,)).fetchone()
+    return row["role"] if row else None
+
+
 def authenticate(conn, username: str, password: str) -> dict | None:
     """Doğruysa {id, username, role}, değilse None. Hangisinin yanlış olduğunu belli etmez."""
     row = conn.execute(

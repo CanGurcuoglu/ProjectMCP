@@ -67,12 +67,19 @@ def _current_user(
         )
     try:
         claims = auth.decode_token(creds.credentials, auth.AUDIENCE_API)
-        return {"user_id": int(claims["sub"]), "role": str(claims["role"])}
+        user_id = int(claims["sub"])
     except (jwt.InvalidTokenError, KeyError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token.",
         ) from exc
+    with db.connect() as conn:
+        role = users.current_role(conn, user_id)
+    if role is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists."
+        )
+    return {"user_id": user_id, "role": role}
 
 
 def _require_permission(permission: str):

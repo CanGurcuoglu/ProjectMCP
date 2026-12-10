@@ -256,3 +256,21 @@ def test_chat_passes_validator_warnings_through_and_audits_blocked_replies(
     assert row["outcome"] == "blocked"
     with db.connect() as cleanup:
         cleanup.execute("DELETE FROM audit_log WHERE tool = 'chat:reply_blocked'")
+
+
+def test_demoted_manager_loses_approval_rights_with_the_old_token(client, make_user):
+    user = make_user("demo_mgr", "s3cretpass", "manager")
+    hdr = {"Authorization": f"Bearer {_login(client, 'demo_mgr', 's3cretpass')}"}
+    assert client.get("/approvals", headers=hdr).status_code == 200
+    with db.connect() as c:
+        c.execute("UPDATE users SET role = 'viewer' WHERE id = %s", (user["id"],))
+    assert client.get("/approvals", headers=hdr).status_code == 403
+
+
+def test_deleted_user_token_is_rejected_by_the_api(client, make_user):
+    user = make_user("gone_user", "s3cretpass", "operator")
+    hdr = {"Authorization": f"Bearer {_login(client, 'gone_user', 's3cretpass')}"}
+    assert client.get("/orders", headers=hdr).status_code == 200
+    with db.connect() as c:
+        c.execute("DELETE FROM users WHERE id = %s", (user["id"],))
+    assert client.get("/orders", headers=hdr).status_code == 401

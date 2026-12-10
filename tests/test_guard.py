@@ -8,10 +8,26 @@ import pytest
 from erp_mcp import auth, db
 from erp_mcp import server as srv
 
+_seeded_users: list[int] = []
+
 
 @pytest.fixture(autouse=True)
 def jwt_secret(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", "t" * 40)
+
+
+@pytest.fixture(autouse=True)
+def cleanup_seeded_users():
+    yield
+    if _seeded_users:
+        ids = sorted(set(_seeded_users))
+        with db.connect() as c:
+            c.execute(
+                "DELETE FROM approvals WHERE requested_by = ANY(%s)",
+                ([f"user:{user_id}" for user_id in ids],),
+            )
+            c.execute("DELETE FROM users WHERE id = ANY(%s)", (ids,))
+        _seeded_users.clear()
 
 
 def ctx_with(token=None, header=None):
@@ -24,8 +40,19 @@ def ctx_with(token=None, header=None):
     return SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
 
 
-def as_user(role, user_id=1, audience=auth.AUDIENCE_MCP, ttl=900):
-    return ctx_with(auth.create_token(user_id, role, audience, ttl))
+def as_user(role, user_id=1, audience=auth.AUDIENCE_MCP, ttl=900, token_role=None):
+    """Kullanıcıyı veritabanında `role` ile oluşturur (yetki oradan okunur).
+
+    Token `token_role` iddiasını taşır (varsayılan: aynı rol); fark, sahte iddiayı test etmek içindir.
+    """
+    with db.connect() as c:
+        c.execute(
+            "INSERT INTO users (id, username, password_hash, role) VALUES (%s, %s, 'x', %s) "
+            "ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role",
+            (user_id, f"guardtest-{user_id}", role),
+        )
+    _seeded_users.append(user_id)
+    return ctx_with(auth.create_token(user_id, token_role or role, audience, ttl))
 
 
 def last_audit(conn, tool):
@@ -77,8 +104,9 @@ def test_viewer_cannot_read_reports(conn):
     assert srv.top_selling_products(ctx=as_user("viewer"))["error"] == "permission_denied"
 
 
-def test_unknown_role_in_token_is_denied_everything(conn):
-    assert srv.check_stock(sku="SEAL-NBR-60", ctx=as_user("hacker"))["error"] == "permission_denied"
+def test_token_cannot_claim_a_higher_role_than_the_database_grants(conn):
+    ctx = as_user("viewer", 52, token_role="manager")
+    assert srv.top_selling_products(ctx=ctx)["error"] == "permission_denied"
 
 
 def test_analyst_can_read_reports(conn):
@@ -148,3 +176,22 @@ def test_other_operator_cannot_see_someone_elses_approval(own_request, conn):
 def test_manager_can_see_any_approval_status(own_request, conn):
     res = srv.get_approval_status(approval_id=own_request, ctx=as_user("manager", 99))
     assert res["status"] == "pending"
+
+
+# --- Rol teyidi: yetki veritabanından okunur ---------------------------------
+def test_demoted_user_loses_access_even_with_an_old_token(conn):
+    ctx = as_user("operator", 51)
+    with db.connect() as c:
+        c.execute("UPDATE users SET role = 'viewer' WHERE id = 51")
+    result = srv.request_order_cancellation(
+        order_id=3, reason="should be blocked", ctx=ctx
+    )
+    assert result["error"] == "permission_denied"
+
+
+def test_deleted_user_token_is_rejected_and_audited(conn):
+    ctx = as_user("operator", 53)
+    with db.connect() as c:
+        c.execute("DELETE FROM users WHERE id = 53")
+    assert srv.check_stock(sku="SEAL-NBR-60", ctx=ctx)["error"] == "unauthenticated"
+    assert last_audit(conn, "check_stock")["outcome"] == "unauthenticated"

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import jwt
 
-from . import auth
+from . import auth, db, users
 
 
 class Unauthenticated(Exception):
@@ -56,6 +56,11 @@ def from_context(ctx) -> Identity:
         raise Unauthenticated("Missing bearer token.")
     try:
         claims = auth.decode_token(token, auth.AUDIENCE_MCP)
-        return Identity(user_id=int(claims["sub"]), role=str(claims["role"]))
+        user_id = int(claims["sub"])
     except (jwt.InvalidTokenError, KeyError, ValueError) as exc:
         raise Unauthenticated("Invalid or expired token.") from exc
+    with db.connect() as conn:
+        role = users.current_role(conn, user_id)
+    if role is None:
+        raise Unauthenticated("User no longer exists.")
+    return Identity(user_id=user_id, role=role)
