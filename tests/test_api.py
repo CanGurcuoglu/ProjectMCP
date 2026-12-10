@@ -200,7 +200,7 @@ def test_chat_endpoint_requires_auth_and_returns_tool_trace(client, make_user, m
     async def fake_run(message, mcp_token, thread_id):
         assert message == "hello"
         assert mcp_token
-        return "Here are the low stock items.", ["low_stock_report"]
+        return "Here are the low stock items.", ["low_stock_report"], [], False
 
     monkeypatch.setattr("erp_mcp.api._run_agent_chat", fake_run)
     res = client.post("/chat", headers=op_hdr, json={"message": "hello"})
@@ -216,7 +216,7 @@ def test_chat_thread_cannot_be_hijacked_by_another_user(client, make_user, monke
     hdr_b = {"Authorization": f"Bearer {_login(client, 'chat_b', 's3cretpass')}"}
 
     async def fake_run(message, mcp_token, thread_id):
-        return "ok", []
+        return "ok", [], [], False
 
     monkeypatch.setattr("erp_mcp.api._run_agent_chat", fake_run)
 
@@ -227,3 +227,32 @@ def test_chat_thread_cannot_be_hijacked_by_another_user(client, make_user, monke
     assert stolen.status_code == 403
     forged = client.post("/chat", headers=hdr_b, json={"message": "x", "thread_id": "cli"})
     assert forged.status_code == 403
+
+
+def test_chat_passes_validator_warnings_through_and_audits_blocked_replies(
+    client, make_user, monkeypatch, conn
+):
+    make_user("chat_v", "s3cretpass", "operator")
+    hdr = {"Authorization": f"Bearer {_login(client, 'chat_v', 's3cretpass')}"}
+
+    async def unverified(message, mcp_token, thread_id):
+        return "There are 3 pending orders.", [], ["Not re-checked against ERP data in this turn."], False
+
+    monkeypatch.setattr("erp_mcp.api._run_agent_chat", unverified)
+    body = client.post("/chat", headers=hdr, json={"message": "how many?"}).json()
+    assert body["blocked"] is False and body["warnings"] == [
+        "Not re-checked against ERP data in this turn."
+    ]
+
+    async def blocked(message, mcp_token, thread_id):
+        return "withheld", [], ["Unverified approval ID: 7"], True
+
+    monkeypatch.setattr("erp_mcp.api._run_agent_chat", blocked)
+    body = client.post("/chat", headers=hdr, json={"message": "cancel 5"}).json()
+    assert body["blocked"] is True
+    row = conn.execute(
+        "SELECT outcome FROM audit_log WHERE tool = 'chat:reply_blocked' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert row["outcome"] == "blocked"
+    with db.connect() as cleanup:
+        cleanup.execute("DELETE FROM audit_log WHERE tool = 'chat:reply_blocked'")

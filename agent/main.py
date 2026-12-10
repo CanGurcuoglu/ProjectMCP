@@ -11,6 +11,8 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
 
+from . import validate
+
 SYSTEM_PROMPT = """You are an operations assistant for a manufacturing company's ERP.
 - For any question about orders, customers, stock or reports, ALWAYS call the matching ERP tool.
   Never answer from memory and never invent data. Reply in the user's language.
@@ -38,6 +40,11 @@ def _tools_used(messages) -> list[str]:
         if isinstance(m, ToolMessage):
             used.append(m.name or "?")
     return list(reversed(used))
+
+
+def _tool_results(messages) -> list[str]:
+    """Konuşmadaki (önceki turlar dahil) tüm tool sonuçlarının metni. Doğrulama için kanıt."""
+    return [_text(message.content) for message in messages if isinstance(message, ToolMessage)]
 
 
 def build_chat_model():
@@ -87,7 +94,15 @@ async def main() -> None:
         if question:
             result = await agent.ainvoke({"messages": [("user", question)]}, cfg)
             used = _tools_used(result["messages"])
-            print("agent>", _text(result["messages"][-1].content))
+            verdict = validate.check_reply(
+                _text(result["messages"][-1].content),
+                question,
+                _tool_results(result["messages"]),
+                used,
+            )
+            print("agent>", verdict.reply)
+            for warning in verdict.warnings:
+                print(f"  [!] {warning}")
             if used:
                 print(f"  [tools: {', '.join(used)}]\n")
             else:

@@ -114,7 +114,13 @@ export default function App() {
     setThreadId(res.data.thread_id);
     setMessages((prev) => [
       ...prev,
-      { role: "assistant", text: res.data.reply, tools: res.data.tools || [] },
+      {
+        role: "assistant",
+        text: res.data.reply,
+        tools: res.data.tools || [],
+        warnings: res.data.warnings || [],
+        blocked: Boolean(res.data.blocked),
+      },
     ]);
   }
 
@@ -303,6 +309,15 @@ export default function App() {
                     ) : (
                       <span className="badge warn">no tools called</span>
                     )}
+                    {m.blocked && (
+                      <span className="badge danger">answer withheld: unverified approval ID</span>
+                    )}
+                    {!m.blocked &&
+                      m.warnings?.map((warning, i) => (
+                        <span key={`w${i}`} className="badge warn">
+                          {warning}
+                        </span>
+                      ))}
                   </div>
                 )}
               </div>

@@ -91,13 +91,17 @@ def _mask_email(email: str) -> str:
     return f"{local[:1]}***@{domain}"
 
 
-async def _run_agent_chat(message: str, mcp_token: str, thread_id: str) -> tuple[str, list[str]]:
+async def _run_agent_chat(
+    message: str, mcp_token: str, thread_id: str
+) -> tuple[str, list[str], list[str], bool]:
+    """Döner: (cevap, çağrılan tool'lar, uyarılar, cevap engellendi mi)."""
     try:
         from langchain_mcp_adapters.client import MultiServerMCPClient
         from langgraph.checkpoint.memory import MemorySaver
         from langgraph.prebuilt import create_react_agent
 
-        from agent.main import SYSTEM_PROMPT, _text, _tools_used, build_chat_model
+        from agent.main import SYSTEM_PROMPT, _text, _tool_results, _tools_used, build_chat_model
+        from agent.validate import check_reply
     except ImportError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -123,7 +127,11 @@ async def _run_agent_chat(message: str, mcp_token: str, thread_id: str) -> tuple
         {"messages": [("user", message)]},
         {"configurable": {"thread_id": thread_id}},
     )
-    return _text(result["messages"][-1].content), _tools_used(result["messages"])
+    used = _tools_used(result["messages"])
+    verdict = check_reply(
+        _text(result["messages"][-1].content), message, _tool_results(result["messages"]), used
+    )
+    return verdict.reply, used, list(verdict.warnings), verdict.blocked
 
 
 @app.get("/", include_in_schema=False)
@@ -273,7 +281,7 @@ async def chat_with_agent(
         )
     mcp_token = auth.create_token(user["user_id"], user["role"], auth.AUDIENCE_MCP, ttl_seconds=300)
     try:
-        reply, used_tools = await _run_agent_chat(message, mcp_token, thread_id)
+        reply, used_tools, warnings, blocked = await _run_agent_chat(message, mcp_token, thread_id)
     except HTTPException:
         raise
     except Exception as exc:
@@ -281,7 +289,18 @@ async def chat_with_agent(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Agent/MCP connection failed: {exc}",
         ) from exc
-    return {"reply": reply, "tools": used_tools, "thread_id": thread_id}
+    if blocked:
+        with db.connect() as conn:
+            services.audit(
+                conn, f"user:{user['user_id']}", "chat:reply_blocked", {"warnings": warnings}, "blocked"
+            )
+    return {
+        "reply": reply,
+        "tools": used_tools,
+        "thread_id": thread_id,
+        "warnings": warnings,
+        "blocked": blocked,
+    }
 
 
 if (_FRONTEND_DIST / "assets").is_dir():
