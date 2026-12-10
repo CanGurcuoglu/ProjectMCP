@@ -46,6 +46,7 @@ Unauthenticated requests and unknown roles get no permissions.
 ## Design Decisions
 
 - **Per-request JWT identity & audience separation.** Every MCP call requires a signed `HS256` Bearer token (`aud: erp-mcp`), while browser/API sessions use `aud: erp-api`. Tokens from one surface are rejected on the other. Identity is propagated via `ContextVar`, so concurrent requests never mix.
+- **Database-backed roles.** Roles are resolved from the database on every request, never trusted from the token: demoting or deleting a user takes effect immediately, even for tokens that are still unexpired.
 - **Argon2id passwords & constant-time login.** User passwords are hashed with Argon2; unknown usernames still run a dummy verification so timing does not leak existing accounts.
 - **Deny by default, least privilege.** Missing or invalid tokens fail as `unauthenticated`; unknown roles have zero permissions.
 - **Two-step validation.** Rules are checked when a request is created and again when it is approved, because the world can change in between (e.g. the order shipped).
@@ -186,7 +187,7 @@ OPENAI_API_BASE=https://openrouter.ai/api/v1
 
 ## Tests and CI
 
-61 tests (auth/JWT, policy, business rules, guard/audit behavior, FastAPI/Web UI) run on every push against a fresh PostgreSQL service, on Python 3.12 and 3.14, together with `ruff`.
+102 tests (auth/JWT, policy, business rules, guard/audit behavior, FastAPI/Web UI, and agent reply validation) run on every push against a fresh PostgreSQL service, on Python 3.12 and 3.14, together with `ruff`.
 
 ```powershell
 # Create and seed isolated test database
@@ -219,6 +220,6 @@ erp_mcp/    MCP server, FastAPI + API, JWT auth, RBAC policy, guard, services, C
 frontend/   React (Vite) Operations & AI Console
 agent/      LangGraph ReAct agent (Ollama / OpenAI-compatible)
 db/         PostgreSQL schema and deterministic seed data
-tests/      pytest suite (61 tests)
+tests/      pytest suite (102 tests)
 .github/    GitHub Actions CI workflow
 ```
