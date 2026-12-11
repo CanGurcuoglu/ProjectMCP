@@ -1,4 +1,4 @@
-READ = {"orders:read", "stock:read"}
+READ = {"orders:read", "stock:read", "policies:read"}
 
 ROLE_PERMISSIONS = {
     "viewer": set(READ),
@@ -6,6 +6,9 @@ ROLE_PERMISSIONS = {
     "operator": READ | {"reports:read", "customers:pii", "actions:request"},
     "manager": READ | {"reports:read", "customers:pii", "actions:request", "actions:approve"},
 }
+
+
+ALL_PERMISSIONS = set().union(*ROLE_PERMISSIONS.values())
 
 
 class PermissionDenied(Exception):

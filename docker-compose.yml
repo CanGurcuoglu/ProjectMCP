@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: erp
       POSTGRES_PASSWORD: erp
@@ -24,6 +24,13 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8000
+      EMBED_MODEL: ${EMBED_MODEL:-ollama:nomic-embed-text}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-}
+      RAG_MIN_SCORE: ${RAG_MIN_SCORE:-0.65}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8000:8000"
     depends_on:
@@ -41,6 +48,7 @@ services:
       API_PORT: 8001
       MCP_URL: http://mcp:8000/mcp
       AGENT_MODEL: ${AGENT_MODEL:-ollama:qwen3:8b}
+      EMBED_MODEL: ${EMBED_MODEL:-ollama:nomic-embed-text}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-}

@@ -31,6 +31,13 @@ def guarded(permission: str):
                 result, outcome = {"error": "permission_denied", "message": str(exc)}, "denied"
             except services.ValidationError as exc:
                 result, outcome = {"error": "invalid_request", "message": str(exc)}, "rejected"
+            except services.Unavailable:
+                log.exception("tool %s: dependency unavailable", fn.__name__)
+                result = {
+                    "error": "service_unavailable",
+                    "message": "A required service is temporarily unavailable. Try again later.",
+                }
+                outcome = "error"
             except Exception:
                 log.exception("tool %s failed", fn.__name__)
                 result = {

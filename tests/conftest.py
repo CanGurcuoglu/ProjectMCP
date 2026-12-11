@@ -1,10 +1,23 @@
 import os
+from urllib.parse import urlparse
 
 import psycopg
 import pytest
 from psycopg.rows import dict_row
 
 from erp_mcp import db
+
+
+@pytest.fixture(scope="session", autouse=True)
+def require_test_database():
+    """Prevent destructive test fixtures from running against a development database."""
+    name = urlparse(db.database_url()).path.lstrip("/")
+    if not name.endswith("_test") and not os.environ.get("CI"):
+        pytest.exit(
+            f"Refusing to run: DATABASE_URL points to '{name}', not a '*_test' database. "
+            "Set DATABASE_URL to the test database (see README).",
+            returncode=2,
+        )
 
 
 @pytest.fixture

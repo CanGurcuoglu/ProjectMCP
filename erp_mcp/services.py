@@ -16,6 +16,10 @@ class ValidationError(Exception):
     """İstek geçerli ama iş kurallarına aykırı."""
 
 
+class Unavailable(Exception):
+    """Bağımlı bir servis (ör. embedding) şu an kullanılamıyor."""
+
+
 def _clamp(value, low, high):
     return max(low, min(int(value), high))
 

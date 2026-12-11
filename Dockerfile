@@ -18,6 +18,7 @@ RUN pip install --no-cache-dir -r requirements-agent.txt
 
 COPY erp_mcp/ ./erp_mcp/
 COPY agent/ ./agent/
+COPY docs/policies/ ./docs/policies/
 COPY --from=frontend-builder /frontend/dist ./frontend/dist
 
 RUN useradd --create-home appuser

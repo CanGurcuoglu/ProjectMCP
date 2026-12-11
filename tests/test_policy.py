@@ -21,3 +21,7 @@ def test_only_manager_can_approve():
 def test_operator_can_request_but_not_approve():
     assert policy.is_allowed("operator", "actions:request")
     assert not policy.is_allowed("operator", "actions:approve")
+
+
+def test_every_role_can_read_policies():
+    assert all(policy.is_allowed(role, "policies:read") for role in policy.ROLE_PERMISSIONS)

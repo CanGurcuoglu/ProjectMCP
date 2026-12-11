@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/CanGurcuoglu/ProjectMCP/actions/workflows/ci.yml/badge.svg)
 
-An MCP server that exposes a mini-ERP (orders, stock, customers) to AI agents, with **JWT-authenticated identity**, **role-based access control**, **human approval for every write**, and a full **audit log**. Includes a **FastAPI backend**, a **React (Vite) Operations & AI Console**, and a **LangGraph agent** (local Ollama or any OpenAI-compatible provider).
+An MCP server that exposes a mini-ERP (orders, stock, customers) to AI agents, with **JWT-authenticated identity**, **role-based access control**, **human approval for every write**, and a full **audit log**. Includes a **FastAPI backend**, a **React (Vite) Operations & AI Console**, a **LangGraph agent** (local Ollama or any OpenAI-compatible provider), and **role-aware RAG** over internal policy documents (pgvector + local embeddings).
 
 > The core idea: an agent can *request* changes but can never *make* them. Approval lives outside the agent's reach, and every call (allowed or not) is recorded.
 
@@ -30,6 +30,7 @@ Write flow: `agent requests -> request validated and queued (nothing changes) ->
 | `check_stock` | `stock:read` | |
 | `top_selling_products`, `low_stock_report` | `reports:read` | |
 | `request_order_cancellation`, `request_stock_adjustment` | `actions:request` | Creates a pending approval only |
+| `search_policies` | `policies:read` | RAG over policy documents; only passages the caller's role may read are returned |
 | `get_approval_status` | `actions:request` | |
 
 There is deliberately **no approve tool**. Humans approve via the React Web Console (`http://127.0.0.1:8001/`) or the CLI (`python -m erp_mcp.approvals`).
@@ -54,7 +55,30 @@ Unauthenticated requests and unknown roles get no permissions.
 - **Parameterized SQL only**, whitelisted filters, clamped limits.
 - **Errors are data.** Tools return `unauthenticated` / `permission_denied` / `invalid_request` so the agent can explain them; unexpected errors return a generic message while details go to server logs.
 - **Audit fails closed.** If the audit row cannot be written, the call fails. Unauthenticated, denied, and rejected attempts are recorded too.
+- **Access control inside retrieval.** Every policy document carries a `required_permission` label (reusing the RBAC permissions above). The filter is part of the SQL `WHERE` clause, so passages a role may not read never leave the database and can never reach the model, even if a prompt asks for them. An unknown role retrieves nothing, and an empty result never reveals that restricted documents exist.
 - **Tool trace in UI & CLI.** Every assistant response shows the exact tools called (or `no tools called` when none ran).
+
+## Policy RAG
+
+Five short English policy documents live in `docs/policies/` (order cancellation, returns and refunds, stock adjustment authority, data privacy / PII, approval process). Each has a front-matter label that decides who may retrieve it:
+
+| Document | `required_permission` | viewer | analyst | operator | manager |
+|---|---|:-:|:-:|:-:|:-:|
+| Order Cancellation Policy | `policies:read` | yes | yes | yes | yes |
+| Returns and Refunds Policy | `policies:read` | yes | yes | yes | yes |
+| Stock Adjustment Authority | `actions:request` | | | yes | yes |
+| Customer Data Privacy and PII Handling | `customers:pii` | | | yes | yes |
+| Approval Process and Manager Duties | `actions:approve` | | | | yes |
+
+How it works:
+
+- `python -m erp_mcp.rag ingest` splits documents by `##` section, embeds each chunk and stores it in PostgreSQL (`pgvector`, cosine distance, HNSW index). It is idempotent: unchanged files are skipped (content hash + embedding model), edited files are re-embedded, deleted files are removed.
+- The embedding model is chosen with `EMBED_MODEL`: `ollama:nomic-embed-text` (default, local, no API key), `openai:<model>` (any OpenAI-compatible endpoint) or `fake:hash` (deterministic, used by the tests). The schema fixes the vector size at 768.
+- The agent is told to answer policy questions only from returned passages, to name the document, and to say so when nothing matches. Passages are treated as data, never as instructions.
+- If the embedding service is down, the tool returns `service_unavailable` (audited as `error`) instead of crashing or leaking internals.
+- Try it without an LLM: `python -m erp_mcp.rag search "refund window" --role viewer`.
+
+Limits: retrieval quality with `nomic-embed-text` on Turkish queries is not measured here; the documents are English. `RAG_MIN_SCORE` can hide weak matches but its value should be tuned against the real model.
 
 ---
 
@@ -73,6 +97,7 @@ Unauthenticated requests and unknown roles get no permissions.
 git clone https://github.com/CanGurcuoglu/ProjectMCP.git
 cd ProjectMCP
 ollama pull qwen3:8b
+ollama pull nomic-embed-text   # embeddings for policy search
 ```
 
 *(Make sure Ollama is running in the background before chatting with the AI Assistant.)*
@@ -100,6 +125,7 @@ Create an operator user (to chat / request actions) and a manager user (to appro
 ```bash
 docker compose exec api python -m erp_mcp.users create op1 --role operator
 docker compose exec api python -m erp_mcp.users create alice --role manager
+docker compose exec api python -m erp_mcp.rag ingest     # load policy documents (needs Ollama running)
 ```
 
 Open **`http://127.0.0.1:8001/`** in your browser:
@@ -140,6 +166,12 @@ pip install -r requirements-agent.txt
 ```bash
 python -m erp_mcp.users create op1 --role operator
 python -m erp_mcp.users create alice --role manager
+```
+
+Load the policy documents (Ollama must be running with `nomic-embed-text`):
+
+```bash
+python -m erp_mcp.rag ingest
 ```
 
 **3. Build the React frontend (or run Vite dev server in Terminal 3):**
@@ -187,13 +219,18 @@ OPENAI_API_BASE=https://openrouter.ai/api/v1
 
 ## Tests and CI
 
-102 tests (auth/JWT, policy, business rules, guard/audit behavior, FastAPI/Web UI, and agent reply validation) run on every push against a fresh PostgreSQL service, on Python 3.12 and 3.14, together with `ruff`.
+137 tests (auth/JWT, policy, business rules, guard/audit behavior, FastAPI/Web UI, agent reply validation, and policy RAG including per-role access) run on every push against a fresh PostgreSQL service, on Python 3.12 and 3.14, together with `ruff`.
+
+Tests refuse to run against databases whose names do not end in `_test` (CI uses its disposable PostgreSQL service). After local testing, clear `DATABASE_URL` before starting the application so it connects to the development database.
 
 ```powershell
 # Create and seed isolated test database
 docker compose exec db psql -U erp -d erp -c "CREATE DATABASE erp_test;"
 docker compose cp db/init.sql db:/tmp/init.sql
 docker compose exec db psql -U erp -d erp_test -q -f /tmp/init.sql
+
+# The database image must include pgvector (docker-compose.yml uses pgvector/pgvector:pg16).
+# An existing database created before RAG needs: db/migrations/003_policy_rag.sql
 
 # Run tests and linter
 $env:DATABASE_URL = "postgresql://erp:erp@localhost:5432/erp_test"
@@ -219,7 +256,8 @@ Takeaway: the model's words are not evidence. Server-side rules, tests, and the 
 erp_mcp/    MCP server, FastAPI + API, JWT auth, RBAC policy, guard, services, CLIs
 frontend/   React (Vite) Operations & AI Console
 agent/      LangGraph ReAct agent (Ollama / OpenAI-compatible)
-db/         PostgreSQL schema and deterministic seed data
-tests/      pytest suite (102 tests)
+db/         PostgreSQL schema, migrations and deterministic seed data
+docs/       Policy documents ingested by the RAG pipeline (docs/policies)
+tests/      pytest suite (137 tests)
 .github/    GitHub Actions CI workflow
 ```
