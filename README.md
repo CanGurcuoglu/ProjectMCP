@@ -73,12 +73,19 @@ Five short English policy documents live in `docs/policies/` (order cancellation
 How it works:
 
 - `python -m erp_mcp.rag ingest` splits documents by `##` section, embeds each chunk and stores it in PostgreSQL (`pgvector`, cosine distance, HNSW index). It is idempotent: unchanged files are skipped (content hash + embedding model), edited files are re-embedded, deleted files are removed.
-- The embedding model is chosen with `EMBED_MODEL`: `ollama:nomic-embed-text` (default, local, no API key), `openai:<model>` (any OpenAI-compatible endpoint) or `fake:hash` (deterministic, used by the tests). The schema fixes the vector size at 768.
+- The embedding model is chosen with `EMBED_MODEL`: `ollama:nomic-embed-text-v2-moe` (default, multilingual, local, no API key), `openai:<model>` (any OpenAI-compatible endpoint) or `fake:hash` (deterministic, used by the tests). The schema fixes the vector size at 768.
 - The agent is told to answer policy questions only from returned passages, to name the document, and to say so when nothing matches. Passages are treated as data, never as instructions.
 - If the embedding service is down, the tool returns `service_unavailable` (audited as `error`) instead of crashing or leaking internals.
 - Try it without an LLM: `python -m erp_mcp.rag search "refund window" --role viewer`.
 
-Limits: retrieval quality with `nomic-embed-text` on Turkish queries is not measured here; the documents are English. `RAG_MIN_SCORE` can hide weak matches but its value should be tuned against the real model.
+Embedding model choice (measured, not assumed). `python -m evals.calibrate` compares models on a 12-question bilingual set (English and Turkish versions of the same questions) against the English policy documents:
+
+| Model | EN hit@1 | TR hit@1 | TR hit@3 |
+|---|---|---|---|
+| `nomic-embed-text` | 12/12 | 2/12 | 8/12 |
+| `nomic-embed-text-v2-moe` (default) | 12/12 | 12/12 | 12/12 |
+
+The first model separates relevant from unrelated English queries cleanly but not Turkish ones, so the multilingual model is the default. Scores are model-specific: with v2-moe, relevant queries scored at least 0.32 and unrelated ones at most 0.31, so `RAG_MIN_SCORE` is set low (0.30) and only filters noise. The sample is small; treat the threshold as a direction, not a guarantee, and re-run the calibration after changing `EMBED_MODEL`.
 
 ---
 
@@ -97,7 +104,7 @@ Limits: retrieval quality with `nomic-embed-text` on Turkish queries is not meas
 git clone https://github.com/CanGurcuoglu/ProjectMCP.git
 cd ProjectMCP
 ollama pull qwen3:8b
-ollama pull nomic-embed-text   # embeddings for policy search
+ollama pull nomic-embed-text-v2-moe   # multilingual embeddings for policy search
 ```
 
 *(Make sure Ollama is running in the background before chatting with the AI Assistant.)*
@@ -168,7 +175,7 @@ python -m erp_mcp.users create op1 --role operator
 python -m erp_mcp.users create alice --role manager
 ```
 
-Load the policy documents (Ollama must be running with `nomic-embed-text`):
+Load the policy documents (Ollama must be running with `nomic-embed-text-v2-moe`):
 
 ```bash
 python -m erp_mcp.rag ingest

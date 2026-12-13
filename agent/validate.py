@@ -77,9 +77,17 @@ def check_reply(
     user_message: str,
     tool_results: Iterable[str],
     tools_this_turn: Iterable[str],
+    looked_up_ids=(),
 ) -> Verdict:
-    """Check approval IDs against tool evidence and flag unsupported numbers."""
-    unknown = cited_approval_ids(reply) - approval_ids_from_tool_results(tool_results)
+    """Cevabı doğrular.
+
+    tool_results:    konuşmadaki tüm tool sonuçlarının metinleri (önceki turlar dahil)
+    tools_this_turn: bu turda gerçekten çağrılan tool adları
+    looked_up_ids:   bu turda get_approval_status ile gerçekten sorgulanan kimlikler.
+                     "7 numaralı talep bulunamadı" demek bir ID uydurmak değildir.
+    """
+    known = approval_ids_from_tool_results(tool_results) | set(looked_up_ids)
+    unknown = cited_approval_ids(reply) - known
     if unknown:
         ids = ", ".join(str(approval_id) for approval_id in sorted(unknown))
         return Verdict(BLOCKED_MESSAGE, blocked=True, warnings=(f"Unverified approval ID: {ids}",))

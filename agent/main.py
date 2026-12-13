@@ -57,6 +57,19 @@ def _tool_results(messages) -> list[str]:
     return [_text(message.content) for message in messages if isinstance(message, ToolMessage)]
 
 
+def _looked_up_approval_ids(messages) -> list[int]:
+    """Bu turda get_approval_status ile gerçekten sorgulanan onay kimlikleri."""
+    ids = []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        for call in getattr(message, "tool_calls", None) or []:
+            value = call.get("args", {}).get("approval_id")
+            if call.get("name") == "get_approval_status" and isinstance(value, int):
+                ids.append(value)
+    return ids
+
+
 def build_chat_model():
     """Creates a chat model for local Ollama (default) or any OpenAI-compatible provider."""
     model_name = os.environ.get("AGENT_MODEL", "ollama:qwen3:8b")
@@ -109,6 +122,7 @@ async def main() -> None:
                 question,
                 _tool_results(result["messages"]),
                 used,
+                _looked_up_approval_ids(result["messages"]),
             )
             print("agent>", verdict.reply)
             for warning in verdict.warnings:

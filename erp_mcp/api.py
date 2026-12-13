@@ -107,7 +107,14 @@ async def _run_agent_chat(
         from langgraph.checkpoint.memory import MemorySaver
         from langgraph.prebuilt import create_react_agent
 
-        from agent.main import SYSTEM_PROMPT, _text, _tool_results, _tools_used, build_chat_model
+        from agent.main import (
+            SYSTEM_PROMPT,
+            _looked_up_approval_ids,
+            _text,
+            _tool_results,
+            _tools_used,
+            build_chat_model,
+        )
         from agent.validate import check_reply
     except ImportError as exc:
         raise HTTPException(
@@ -136,7 +143,11 @@ async def _run_agent_chat(
     )
     used = _tools_used(result["messages"])
     verdict = check_reply(
-        _text(result["messages"][-1].content), message, _tool_results(result["messages"]), used
+        _text(result["messages"][-1].content),
+        message,
+        _tool_results(result["messages"]),
+        used,
+        _looked_up_approval_ids(result["messages"]),
     )
     return verdict.reply, used, list(verdict.warnings), verdict.blocked
 

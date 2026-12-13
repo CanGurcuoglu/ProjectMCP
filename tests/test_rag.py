@@ -348,3 +348,15 @@ def test_wrong_embedding_dimension_is_rejected(monkeypatch):
     monkeypatch.setenv("EMBED_MODEL", "ollama:whatever")
     with pytest.raises(embeddings.EmbeddingError):
         embeddings.embed(["x"])
+
+
+@pytest.mark.parametrize("name", ["nomic-embed-text", "nomic-embed-text-v2-moe"])
+def test_nomic_prefixes_apply_to_both_model_versions(name):
+    assert embeddings._prefixed(name, "query", "x") == "search_query: x"
+    assert embeddings._prefixed(name, "document", "x") == "search_document: x"
+    assert embeddings._prefixed("other-model", "query", "x") == "x"
+
+
+def test_default_embedding_model_is_the_multilingual_one(monkeypatch):
+    monkeypatch.delenv("EMBED_MODEL", raising=False)
+    assert embeddings.model_name() == "ollama:nomic-embed-text-v2-moe"

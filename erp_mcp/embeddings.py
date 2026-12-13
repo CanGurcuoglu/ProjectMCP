@@ -1,7 +1,8 @@
 """Embedding sağlayıcıları. Ek bağımlılık yok: yalnızca standart kütüphane.
 
 EMBED_MODEL değeri:
-  ollama:nomic-embed-text   (varsayılan) yerel Ollama, API anahtarı gerekmez
+  ollama:nomic-embed-text-v2-moe  (varsayılan) çok dilli, yerel Ollama, API anahtarı gerekmez
+  ollama:nomic-embed-text         yalnızca İngilizce iyi; Türkçede zayıf (evals.calibrate ile ölçüldü)
   openai:<model>            OpenAI uyumlu uç nokta (OPENAI_API_KEY, OPENAI_API_BASE)
   fake:hash                 deterministik sahte embedding; yalnızca testler ve CI için
 
@@ -21,7 +22,7 @@ from .services import Unavailable
 DIM = 768
 TIMEOUT_SECONDS = float(os.environ.get("EMBED_TIMEOUT", "120"))  # ilk istekte model yüklenir
 BATCH_SIZE = int(os.environ.get("EMBED_BATCH", "16"))
-DEFAULT_MODEL = "ollama:nomic-embed-text"
+DEFAULT_MODEL = "ollama:nomic-embed-text-v2-moe"
 
 
 class EmbeddingError(Unavailable):
@@ -60,7 +61,8 @@ def to_pgvector(vector: list[float]) -> str:
 
 
 def _prefixed(name: str, kind: str, text: str) -> str:
-    # nomic-embed-text, sorgu ve doküman için farklı önek bekler (modelin belgelerindeki kural).
+    # nomic-embed-text ve v2-moe, sorgu ve doküman için farklı önek bekler (modelin belgelerindeki
+    # kural); startswith her iki sürümü de kapsar.
     if name.startswith("nomic-embed-text"):
         return f"search_{kind}: {text}"
     return text

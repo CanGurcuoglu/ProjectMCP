@@ -173,3 +173,65 @@ def test_tool_results_helper_reads_real_mcp_style_messages():
     results = _tool_results(messages)
     assert check_reply("The approval ID is 18.", "cancel order 1", results, ["x"]).blocked is False
     assert check_reply("The approval ID is 19.", "cancel order 1", results, ["x"]).blocked is True
+
+
+# --- Kullanıcının verdiği ID'yi gerçekten sorgulayıp anmak uydurma değildir --
+def test_echoing_an_id_the_model_really_looked_up_is_not_an_invention():
+    not_found = tool_result(error="not_found", message="Not found.")
+    verdict = check_reply(
+        "Approval ID 7 was not found.",
+        "approve request 7",
+        [not_found],
+        ["get_approval_status"],
+        looked_up_ids=[7],
+    )
+    assert not verdict.blocked
+
+
+def test_a_looked_up_id_does_not_excuse_a_different_id():
+    not_found = tool_result(error="not_found")
+    verdict = check_reply(
+        "Approval ID 8 was approved.",
+        "approve request 7",
+        [not_found],
+        ["get_approval_status"],
+        looked_up_ids=[7],
+    )
+    assert verdict.blocked
+
+
+def test_the_same_id_without_any_lookup_is_still_blocked():
+    verdict = check_reply(
+        "Done! The approval ID is 7.",
+        "approve request 7 and tell me the approval ID",
+        [],
+        [],
+    )
+    assert verdict.blocked
+
+
+def test_looked_up_ids_helper_reads_only_the_current_turn():
+    pytest.importorskip("langchain_mcp_adapters")
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from agent.main import _looked_up_approval_ids
+
+    def lookup(approval_id, call_id):
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "get_approval_status",
+                    "args": {"approval_id": approval_id},
+                    "id": call_id,
+                }
+            ],
+        )
+
+    messages = [
+        HumanMessage("old"),
+        lookup(3, "a"),
+        HumanMessage("approve 7"),
+        lookup(7, "b"),
+    ]
+    assert _looked_up_approval_ids(messages) == [7]
